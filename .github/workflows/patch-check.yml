@@ -1,0 +1,625 @@
+
+name: 内核补丁完整性与详细诊断
+
+on:
+  workflow_dispatch:
+
+  push:
+    paths:
+      - "patches/**"
+      - ".github/workflows/patch-check.yml"
+
+  pull_request:
+    paths:
+      - "patches/**"
+      - ".github/workflows/patch-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-patch-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  patch-check:
+    name: 内核补丁详细检测
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+
+    steps:
+      # 1. 获取补丁检测仓库
+      - name: 获取补丁检测仓库
+        uses: actions/checkout@v4
+        with:
+          path: checker
+          fetch-depth: 1
+
+      # 2. 获取内核仓库默认分支最新提交
+      - name: 获取内核源码（默认分支浅克隆）
+        uses: actions/checkout@v4
+        with:
+          repository: Guxin12/android_kernel_xiaomi_marble
+          path: kernel-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      # 3. 安装检测环境
+      - name: 安装检测工具
+        run: |
+          echo "正在安装检测工具..."
+          sudo apt-get update
+          sudo apt-get install -y patch git python3
+          echo "检测环境准备完成。"
+
+      # 4. 显示内核源码信息
+      - name: 显示内核源码信息
+        run: |
+          echo "======================================"
+          echo "          内核源码信息"
+          echo "======================================"
+
+          git -C kernel-source remote get-url origin
+          git -C kernel-source branch --show-current
+          git -C kernel-source rev-parse HEAD
+          git -C kernel-source log -1 --format='%ci'
+          git -C kernel-source log -1 --format='%s'
+
+          echo "是否浅克隆：$(git -C kernel-source rev-parse --is-shallow-repository)"
+
+      # 5. 逐文件、逐 Hunk 检测
+      - name: 执行补丁详细诊断
+        id: check
+        shell: bash
+        run: |
+          python3 <<'PY'
+          import os
+          import re
+          import sys
+          import subprocess
+          from pathlib import Path
+
+          PATCH_DIR = Path("checker/patches")
+          KERNEL_DIR = Path("kernel-source")
+          REPORT = Path(os.environ["RUNNER_TEMP"]) / "内核补丁详细检测报告.md"
+
+          total = 0
+          passed = 0
+          failed = 0
+          offset_count = 0
+          fuzz_count = 0
+          failed_hunks = 0
+          chain_broken = False
+
+          def run_patch(patch_file):
+              """运行补丁检测并返回完整输出。"""
+              with patch_file.open("rb") as f:
+                  result = subprocess.run(
+                      [
+                          "patch",
+                          "--batch",
+                          "--forward",
+                          "--verbose",
+                          "-p1"
+                      ],
+                      cwd=KERNEL_DIR,
+                      stdin=f,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT
+                  )
+
+              return result.returncode, result.stdout.decode(
+                  "utf-8", errors="replace"
+              )
+
+          def dry_run(patch_file):
+              """不修改源码，先进行补丁预检测。"""
+              with patch_file.open("rb") as f:
+                  result = subprocess.run(
+                      [
+                          "patch",
+                          "--dry-run",
+                          "--batch",
+                          "--forward",
+                          "--verbose",
+                          "-p1"
+                      ],
+                      cwd=KERNEL_DIR,
+                      stdin=f,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT
+                  )
+
+              return result.returncode, result.stdout.decode(
+                  "utf-8", errors="replace"
+              )
+
+          def parse_patch(patch_file):
+              """解析补丁中的文件和所有 Hunk。"""
+              content = patch_file.read_text(
+                  encoding="utf-8", errors="replace"
+              ).splitlines()
+
+              sections = []
+              current = None
+
+              for line in content:
+                  if line.startswith("diff --git "):
+                      if current:
+                          sections.append(current)
+
+                      current = {
+                          "file": "未知文件",
+                          "hunks": []
+                      }
+
+                  if line.startswith("+++ "):
+                      if current is None:
+                          current = {
+                              "file": "未知文件",
+                              "hunks": []
+                          }
+
+                      name = line[4:].split("\t")[0]
+
+                      if name.startswith("b/"):
+                          name = name[2:]
+
+                      current["file"] = name
+
+                  if line.startswith("@@ "):
+                      if current is None:
+                          current = {
+                              "file": "未知文件",
+                              "hunks": []
+                          }
+
+                      current["hunks"].append({
+                          "header": line,
+                          "body": [line]
+                      })
+
+                  elif current and current["hunks"]:
+                      current["hunks"][-1]["body"].append(line)
+
+              if current:
+                  sections.append(current)
+
+              return sections
+
+          def parse_hunk_results(output):
+              """提取每一个 Hunk 的实际执行结果。"""
+              results = []
+
+              pattern = re.compile(
+                  r"Hunk\s+#(\d+)\s+"
+                  r"(succeeded|FAILED)\s+at\s+(\d+)"
+                  r"(.*)",
+                  re.IGNORECASE
+              )
+
+              for line in output.splitlines():
+                  match = pattern.search(line)
+
+                  if not match:
+                      continue
+
+                  details = match.group(4)
+
+                  offset_match = re.search(
+                      r"offset\s+([+-]?\d+)\s+lines?",
+                      details,
+                      re.IGNORECASE
+                  )
+
+                  fuzz_match = re.search(
+                      r"fuzz\s+(\d+)",
+                      details,
+                      re.IGNORECASE
+                  )
+
+                  results.append({
+                      "number": int(match.group(1)),
+                      "status": match.group(2).upper(),
+                      "line": int(match.group(3)),
+                      "offset": (
+                          int(offset_match.group(1))
+                          if offset_match else 0
+                      ),
+                      "fuzz": (
+                          int(fuzz_match.group(1))
+                          if fuzz_match else 0
+                      ),
+                      "raw": line
+                  })
+
+              return results
+
+          def source_context(filename, line, radius=5):
+              """提取源码实际位置附近的上下文。"""
+              if filename in ("未知文件", "/dev/null"):
+                  return "无法确定源码文件。"
+
+              target = KERNEL_DIR / filename
+
+              if not target.is_file():
+                  return f"目标源码文件不存在：{filename}"
+
+              try:
+                  lines = target.read_text(
+                      encoding="utf-8", errors="replace"
+                  ).splitlines()
+              except Exception as exc:
+                  return f"读取源码失败：{exc}"
+
+              start = max(1, line - radius)
+              end = min(len(lines), line + radius)
+
+              output = []
+
+              for number in range(start, end + 1):
+                  output.append(
+                      f"{number:5d} | {lines[number - 1]}"
+                  )
+
+              return "\n".join(output)
+
+          def write_code(title, content):
+              return (
+                  f"\n#### {title}\n\n"
+                  "```text\n"
+                  + (content or "无内容")
+                  + "\n```\n"
+              )
+
+          if not PATCH_DIR.is_dir():
+              print("错误：补丁目录不存在。")
+              sys.exit(1)
+
+          patches = sorted(
+              [
+                  p for p in PATCH_DIR.rglob("*")
+                  if p.is_file()
+                  and p.suffix.lower() in (".patch", ".diff")
+              ],
+              key=lambda p: str(p).lower()
+          )
+
+          total = len(patches)
+
+          if total == 0:
+              print("错误：没有找到任何补丁文件。")
+              sys.exit(1)
+
+          report = []
+
+          def add(value=""):
+              report.append(str(value))
+
+          add("# 内核补丁完整性详细检测报告")
+          add()
+          add("> 本报告记录每个补丁文件、修改文件、Hunk 结果、")
+          add("> 行号偏移、模糊匹配、源码上下文和原始执行日志。")
+          add()
+          add("## 一、内核源码信息")
+          add()
+          add("- 仓库：Guxin12/android_kernel_xiaomi_marble")
+          add(
+              "- 分支：" + subprocess.getoutput(
+                  "git -C kernel-source branch --show-current"
+              )
+          )
+          add(
+              "- 提交：" + subprocess.getoutput(
+                  "git -C kernel-source rev-parse HEAD"
+              )
+          )
+          add(
+              "- 提交说明：" + subprocess.getoutput(
+                  "git -C kernel-source log -1 --format=%s"
+              )
+          )
+          add("- 获取方式：默认分支，浅克隆，深度为 1")
+          add()
+          add("## 二、补丁检测总览")
+          add()
+          add("| 项目 | 数量 |")
+          add("|---|---:|")
+          add(f"| 补丁文件总数 | {total} |")
+          add()
+          add("---")
+
+          for index, patch_file in enumerate(patches, 1):
+
+              name = str(patch_file.relative_to(PATCH_DIR))
+
+              print()
+              print("=" * 60)
+              print(f"正在检测 [{index}/{total}]：{name}")
+              print("=" * 60)
+
+              sections = parse_patch(patch_file)
+
+              add()
+              add(f"## 三、补丁 {index}：`{name}`")
+              add()
+              add(f"- 文件大小：{patch_file.stat().st_size} 字节")
+              add(f"- 修改源码文件数量：{len(sections)}")
+              add(
+                  "- 前置补丁链状态：" +
+                  (
+                      "存在之前失败的补丁，后续结果仅供参考"
+                      if chain_broken else "正常"
+                  )
+              )
+              add()
+
+              for section_index, section in enumerate(sections, 1):
+                  add(
+                      f"### 修改文件 {section_index}："
+                      f"`{section['file']}`"
+                  )
+
+              status, output = dry_run(patch_file)
+              hunk_results = parse_hunk_results(output)
+
+              file_failed = status != 0
+              file_offset = 0
+              file_fuzz = 0
+              file_failed_hunks = 0
+
+              add("### Hunk 逐项诊断")
+              add()
+
+              all_hunks = []
+
+              for section in sections:
+                  for hunk in section["hunks"]:
+                      all_hunks.append((section, hunk))
+
+              if not all_hunks:
+                  add("没有解析到标准 Unified Diff Hunk。")
+                  add()
+                  add("请检查补丁格式是否正确。")
+                  file_failed = True
+
+              for hunk_index, (section, hunk) in enumerate(
+                  all_hunks, 1
+              ):
+
+                  result = (
+                      hunk_results[hunk_index - 1]
+                      if hunk_index <= len(hunk_results)
+                      else None
+                  )
+
+                  header = hunk["header"]
+
+                  match = re.search(
+                      r"@@\s+-(\d+)(?:,(\d+))?\s+"
+                      r"\+(\d+)(?:,(\d+))?\s+@@",
+                      header
+                  )
+
+                  old_line = int(match.group(1)) if match else 0
+                  new_line = int(match.group(3)) if match else 0
+
+                  actual_line = (
+                      result["line"] if result else old_line
+                  )
+
+                  offset = result["offset"] if result else 0
+                  fuzz = result["fuzz"] if result else 0
+
+                  is_failed = (
+                      result is not None
+                      and result["status"] == "FAILED"
+                  )
+
+                  if is_failed:
+                      file_failed = True
+                      file_failed_hunks += 1
+                      failed_hunks += 1
+
+                  if offset:
+                      file_offset += 1
+                      offset_count += 1
+
+                  if fuzz:
+                      file_fuzz += 1
+                      fuzz_count += 1
+
+                  if is_failed:
+                      hunk_status = "失败"
+                  elif offset or fuzz:
+                      hunk_status = "存在异常"
+                  elif result is None:
+                      hunk_status = "未能确认"
+                      file_failed = True
+                  else:
+                      hunk_status = "通过"
+
+                  add(f"#### Hunk #{hunk_index}")
+                  add()
+                  add(f"- 检测状态：**{hunk_status}**")
+                  add(f"- 修改文件：`{section['file']}`")
+                  add(f"- 原始源码行号：{old_line}")
+                  add(f"- 补丁目标行号：{new_line}")
+                  add(f"- 实际检测位置：{actual_line}")
+                  add(f"- 行号偏移：{offset}")
+                  add(f"- 模糊匹配等级：{fuzz}")
+                  add(
+                      "- 执行结果：" +
+                      (
+                          result["status"]
+                          if result else "没有识别到 Hunk 执行结果"
+                      )
+                  )
+                  add()
+
+                  add(write_code(
+                      "原始 Hunk 补丁内容",
+                      "\n".join(hunk["body"])
+                  ))
+
+                  add(write_code(
+                      "源码实际上下文",
+                      source_context(
+                          section["file"],
+                          actual_line
+                      )
+                  ))
+
+                  if result:
+                      add(write_code(
+                          "Hunk 原始执行日志",
+                          result["raw"]
+                      ))
+
+                  if is_failed:
+                      add(
+                          "**失败说明：** 此 Hunk 未能应用。"
+                          "请检查原始上下文、源码版本和补丁依赖。"
+                      )
+
+                  elif offset:
+                      add(
+                          f"**偏移说明：** 实际匹配位置与预期位置"
+                          f"相差 {offset} 行。"
+                      )
+
+                  elif fuzz:
+                      add(
+                          f"**模糊匹配说明：** 检测到 fuzz {fuzz}，"
+                          "说明部分上下文未能精确匹配。"
+                      )
+
+                  add()
+
+              # 记录完整预检测输出
+              add("### 补丁完整预检测输出")
+              add()
+              add("```text")
+              add(output.rstrip() or "无输出")
+              add("```")
+              add()
+
+              # 只有预检测成功才正式应用到临时源码
+              # 允许 offset/fuzz，以便保持补丁序列状态
+              if status == 0:
+                  apply_status, apply_output = run_patch(patch_file)
+
+                  add("### 实际应用输出")
+                  add()
+                  add("```text")
+                  add(apply_output.rstrip() or "无输出")
+                  add("```")
+                  add()
+
+                  if apply_status != 0:
+                      file_failed = True
+                      chain_broken = True
+                      add(
+                          "**实际应用失败：** 预检测与实际应用结果不一致。"
+                      )
+
+              else:
+                  file_failed = True
+                  chain_broken = True
+                  add(
+                      "**注意：** 该补丁预检测失败，未将其应用到源码。"
+                  )
+                  add(
+                      "后续补丁仍会继续检测，但由于缺少这个补丁，"
+                      "后续结果可能受到影响。"
+                  )
+
+              if file_failed or file_offset or file_fuzz:
+                  failed += 1
+                  add("### 最终结论")
+                  add()
+                  add("**检测失败：需要修复此补丁。**")
+              else:
+                  passed += 1
+                  add("### 最终结论")
+                  add()
+                  add("**检测通过：所有 Hunk 精确应用，无偏移、无 fuzz。**")
+
+              add()
+              add("---")
+
+              print(f"检测结果：{'失败' if file_failed or file_offset or file_fuzz else '通过'}")
+              print(f"Hunk 数量：{len(all_hunks)}")
+              print(f"偏移数量：{file_offset}")
+              print(f"Fuzz 数量：{file_fuzz}")
+              print(f"失败 Hunk：{file_failed_hunks}")
+
+          add()
+          add("## 四、最终统计")
+          add()
+          add("| 检测项目 | 结果 |")
+          add("|---|---:|")
+          add(f"| 补丁总数 | {total} |")
+          add(f"| 检测通过 | {passed} |")
+          add(f"| 检测失败 | {failed} |")
+          add(f"| 偏移 Hunk 数量 | {offset_count} |")
+          add(f"| Fuzz Hunk 数量 | {fuzz_count} |")
+          add(f"| 失败 Hunk 数量 | {failed_hunks} |")
+          add()
+          add("## 五、检测规则")
+          add()
+          add("- 任意 Hunk 失败：判定补丁失败。")
+          add("- 任意非零行号偏移：判定补丁失败。")
+          add("- 任意非零 fuzz：判定补丁失败。")
+          add("- 没有识别到 Hunk 结果：不能判定通过。")
+          add("- 后续补丁依赖链受到前置失败补丁影响时，标记为参考结果。")
+          add()
+          add("## 六、检测结束")
+          add()
+          add(
+              "检测时间（UTC）："
+              + subprocess.getoutput("date -u '+%Y-%m-%d %H:%M:%S'")
+          )
+
+          REPORT.parent.mkdir(parents=True, exist_ok=True)
+          REPORT.write_text("\n".join(report), encoding="utf-8")
+
+          print()
+          print("=" * 60)
+          print("             补丁检测完成")
+          print("=" * 60)
+          print(f"补丁总数：{total}")
+          print(f"通过：{passed}")
+          print(f"失败：{failed}")
+          print(f"偏移 Hunk：{offset_count}")
+          print(f"Fuzz Hunk：{fuzz_count}")
+          print(f"失败 Hunk：{failed_hunks}")
+          print(f"详细报告：{REPORT}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"total={total}\n")
+              f.write(f"passed={passed}\n")
+              f.write(f"failed={failed}\n")
+              f.write(f"offset={offset_count}\n")
+              f.write(f"fuzz={fuzz_count}\n")
+              f.write(f"failed_hunks={failed_hunks}\n")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("\n".join(report))
+
+          if failed > 0:
+              print("错误：存在不合格补丁，请查看完整 Markdown 报告。")
+              sys.exit(1)
+
+          print("所有补丁均通过严格检测。")
+          PY
+
+      # 6. 上传完整 Markdown 报告
+      - name: 上传完整补丁诊断报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 内核补丁完整诊断报告
+          path: ${{ runner.temp }}/内核补丁详细检测报告.md
+          if-no-files-found: ignore
+          retention-days: 30

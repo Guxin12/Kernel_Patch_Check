@@ -94,51 +94,16 @@ jobs:
 
           def visible_log(output):
               """
-              过滤正常输出：
-              1. 普通文件处理提示
-              2. unified diff 格式识别提示
-              3. 完全匹配成功的 Hunk
-
-              保留：
-              1. Offset
-              2. Fuzz
-              3. Hunk FAILED
-              4. 其他异常信息
+              只过滤普通的“patching file xxx”行。
+              所有 Hunk 结果均保留，包括完全正确的：
+              Hunk #1 succeeded at 100.
               """
               kept = []
-
               for line in output.splitlines():
-                  s = line.strip()
-
-                  if not s:
+                  if line.startswith("patching file "):
                       continue
-
-                  # 过滤普通处理信息
-                  if s.startswith((
-                      "patching file ",
-                      "checking file ",
-                      "Using Plan A...",
-                      "Hmm...",
-                      "The text leading up to this was:",
-                  )):
-                      continue
-
-                  # 过滤 verbose 输出的 diff 文件头
-                  if s.startswith("|") or set(s) == {"-"}:
-                      continue
-
-                  # 过滤完全匹配成功的 Hunk
-                  # 但保留包含 Offset 或 Fuzz 的成功提示
-                  if (
-                      s.startswith("Hunk #")
-                      and " succeeded at " in s
-                      and " fuzz " not in s
-                      and "offset " not in s
-                  ):
-                      continue
-
-                  kept.append(line)
-
+                  if line.strip():
+                      kept.append(line)
               return kept
 
           if not PATCH_DIR.is_dir():

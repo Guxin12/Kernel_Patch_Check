@@ -1997,7 +1997,7 @@ index c6a2e1098..911b6ce2b 100644
  
  #include <linux/uaccess.h>
  #include <asm/unistd.h>
-@@ -25,6 +28,18 @@
+@@ -25,6 +27,18 @@
  #include "internal.h"
  #include "mount.h"
  
@@ -2436,11 +2436,23 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 index 54ad86d13..756f48023 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
-@@ -75,2 +75,3 @@ static unsigned char best_table[256][2];
+@@ -65,12 +65,13 @@
+ /* A dynamic array of symbols, encoded by symbol index. */
+ struct sym_arr {
+ 	unsigned int *sym_indexes;
+ 	unsigned int cnt, cap;
+ };
+ 
+ static int token_profit[0x10000];
+ static struct sym_arr token_syms[0x10000];
+ 
+ /* the table that holds the result of the compression */
  static unsigned char best_table[256][2];
  static unsigned char best_table_len[256];
 +static int ksu_susfs_symbol_hide;
-@@ -111,6 +112,6 @@ static void usage(void)
+@@ -109,8 +110,8 @@
+ }
+ 
  static void usage(void)
  {
  	fprintf(stderr, "Usage: kallsyms [--all-symbols] "

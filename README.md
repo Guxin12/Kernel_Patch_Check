@@ -1,0 +1,2 @@
+# Kernel_Patch_Check
+一个用于检测Patch补丁应用是否成功的仓库

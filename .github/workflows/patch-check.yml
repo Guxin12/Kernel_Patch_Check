@@ -1,11 +1,13 @@
-name: 内核补丁异常检测
+name: 内核补丁完整性检测
 
 on:
   workflow_dispatch:
+
   push:
     paths:
       - "patches/**"
       - ".github/workflows/patch-check.yml"
+
   pull_request:
     paths:
       - "patches/**"
@@ -20,7 +22,7 @@ concurrency:
 
 jobs:
   patch-check:
-    name: 检测内核补丁
+    name: 内核补丁检测
     runs-on: ubuntu-22.04
     timeout-minutes: 30
 
@@ -31,7 +33,7 @@ jobs:
           path: checker
           fetch-depth: 1
 
-      - name: 获取内核源码
+      - name: 获取内核源码（默认分支浅克隆）
         uses: actions/checkout@v4
         with:
           repository: Guxin12/android_kernel_xiaomi_marble
@@ -46,262 +48,254 @@ jobs:
           sudo apt-get install -y patch git python3
           echo "检测环境准备完成。"
 
-      - name: 显示源码版本
-        working-directory: kernel-source
+      - name: 显示内核源码信息
         run: |
-          echo "内核仓库：Guxin12/android_kernel_xiaomi_marble"
-          echo "当前提交：$(git rev-parse --short HEAD)"
-          echo "当前分支：$(git branch --show-current || true)"
-          echo "补丁来源：Kernel_Patch_Check/patches"
+          echo "======================================"
+          echo "          内核源码信息"
+          echo "======================================"
+          git -C kernel-source remote get-url origin
+          git -C kernel-source branch --show-current
+          git -C kernel-source rev-parse HEAD
+          git -C kernel-source log -1 --format='%ci'
+          git -C kernel-source log -1 --format='%s'
+          echo "是否浅克隆：$(git -C kernel-source rev-parse --is-shallow-repository)"
 
-      - name: 检测补丁并生成异常报告
+      - name: 执行补丁检测
         id: check
         shell: bash
         run: |
           python3 <<'PY'
           import os
-          import re
           import sys
           import subprocess
           from pathlib import Path
           from datetime import datetime, timezone
 
-          root = Path(os.environ["GITHUB_WORKSPACE"])
-          checker = root / "checker"
-          kernel = root / "kernel-source"
-          patch_dir = checker / "patches"
-          report_path = Path(os.environ["RUNNER_TEMP"]) / "内核补丁异常检测报告.md"
+          PATCH_DIR = Path("checker/patches")
+          KERNEL_DIR = Path("kernel-source")
+          REPORT = Path(os.environ["RUNNER_TEMP"]) / "内核补丁检测报告.md"
 
-          patches = sorted(
-              (p for p in patch_dir.glob("*.patch") if p.is_file()),
-              key=lambda p: p.name
-          ) if patch_dir.exists() else []
-
-          lines = []
-          total = len(patches)
-          passed = 0
-          abnormal_count = 0
-          failed_count = 0
-          offset_count = 0
-          fuzz_count = 0
-          chain_broken = False
-          report_failed = False
-
-          def add(text=""):
-              lines.append(str(text))
-
-          def run_patch(patch_file, dry_run):
+          def run_patch(patch_file, dry_run=False):
               command = ["patch"]
               if dry_run:
                   command.append("--dry-run")
-              command += [
-                  "--batch", "--forward", "--verbose",
-                  "-p1", "-i", str(patch_file)
-              ]
-              return subprocess.run(
-                  command,
-                  cwd=kernel,
-                  text=True,
-                  stdout=subprocess.PIPE,
-                  stderr=subprocess.STDOUT,
-                  errors="replace"
+              command.extend(["--batch", "--forward", "--verbose", "-p1"])
+              with patch_file.open("rb") as patch_input:
+                  result = subprocess.run(
+                      command,
+                      cwd=KERNEL_DIR,
+                      stdin=patch_input,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT,
+                  )
+              return result.returncode, result.stdout.decode(
+                  "utf-8", errors="replace"
               )
 
-          def filter_abnormal_output(output):
+          def visible_log(output):
               """
-              过滤普通的 patching file 行，但保留所有 Hunk 结果行。
-              包括 succeeded、FAILED、offset 和 fuzz，确保每个 Hunk 的实际匹配位置可见。
-              对应的 patching file 行仅在该文件存在需要展示的 Hunk/诊断信息时补回。
+              只过滤普通的“patching file xxx”行。
+              所有 Hunk 结果均保留，包括完全正确的：
+              Hunk #1 succeeded at 100.
               """
               kept = []
-              current_file_line = None
-              included_file_lines = set()
-
-              abnormal_patterns = [
-                  re.compile(r"Hunk\s+#\d+.*FAILED", re.I),
-                  re.compile(r"\boffset\b", re.I),
-                  re.compile(r"\bfuzz\b", re.I),
-                  re.compile(r"FAILED|fail(ed|ure)?", re.I),
-                  re.compile(r"can't find file to patch", re.I),
-                  re.compile(r"can't find file", re.I),
-                  re.compile(r"malformed patch", re.I),
-                  re.compile(r"Only garbage was found", re.I),
-                  re.compile(r"Reversed \(or previously applied\)", re.I),
-                  re.compile(r" skipping patch", re.I),
-                  re.compile(r" saving rejects to file ", re.I),
-                  re.compile(r" hunk ignored", re.I),
-                  re.compile(r"unexpected end of file", re.I),
-                  re.compile(r"premature end of", re.I),
-                  re.compile(r"patch unexpectedly ends", re.I),
-                  re.compile(r"patch: ****", re.I),
-                  re.compile(r"error:", re.I),
-                  re.compile(r"warning:", re.I),
-              ]
-
-              for raw in output.splitlines():
-                  line = raw.rstrip()
+              for line in output.splitlines():
                   if line.startswith("patching file "):
-                      current_file_line = line
                       continue
-
-                  # 所有 Hunk 结果都保留；普通 patching file 行仍然过滤。
-                  is_hunk_result = bool(re.search(r"\bHunk\s+#\d+\s+(?:succeeded|FAILED)\b", line, re.I))
-                  is_diagnostic = any(pattern.search(line) for pattern in abnormal_patterns)
-                  if not (is_hunk_result or is_diagnostic):
-                      continue
-
-                  if current_file_line and current_file_line not in included_file_lines:
-                      kept.append(current_file_line)
-                      included_file_lines.add(current_file_line)
-                  kept.append(line)
-
-              # 有错误但没有被上述规则识别的非零退出，保留非空输出作为兜底。
+                  if line.strip():
+                      kept.append(line)
               return kept
 
-          def classify(output, returncode):
-              nonlocal_dummy = None
-              offset = len(re.findall(r"\boffset\b", output, re.I))
-              fuzz = len(re.findall(r"\bfuzz\b", output, re.I))
-              failed_hunks = len(re.findall(r"Hunk\s+#\d+.*FAILED", output, re.I))
-              missing = bool(re.search(
-                  r"can't find file to patch|can't find file|malformed patch|"
-                  r"Only garbage was found|Reversed \(or previously applied\)|"
-                  r"unexpected end of file|premature end of|patch unexpectedly ends|"
-                  r"patch: \*\*\*\*|error:",
-                  output, re.I
-              ))
-              return offset, fuzz, failed_hunks, missing
+          if not PATCH_DIR.is_dir():
+              print("错误：补丁目录 patches 不存在。")
+              sys.exit(1)
 
-          add("# 内核补丁异常检测报告")
-          add()
-          add(f"- 检测时间（UTC）：{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}")
-          add("- 内核仓库：`Guxin12/android_kernel_xiaomi_marble`")
-          add(f"- 内核提交：`{subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=kernel, text=True).strip()}`")
-          add("- 源码获取方式：默认分支最新提交，浅克隆（`fetch-depth: 1`）")
-          add("- 日志规则：过滤单纯的文件应用提示，保留所有 Hunk 结果及异常诊断")
-          add()
+          patches = sorted(
+              [
+                  p for p in PATCH_DIR.rglob("*")
+                  if p.is_file() and p.suffix.lower() in (".patch", ".diff")
+              ],
+              key=lambda p: str(p.relative_to(PATCH_DIR)).lower()
+          )
 
           if not patches:
-              add("## 检测结果")
-              add()
-              add("未找到任何 `patches/*.patch` 文件。")
-              report_failed = True
-          else:
-              for index, patch_file in enumerate(patches, 1):
-                  add(f"## {index}. `{patch_file.name}`")
-                  add()
-
-                  if chain_broken:
-                      add("- **状态：未完整检测**")
-                      add("- 原因：前序补丁未能完整应用，当前源码状态不再可靠。")
-                      add("- 本补丁未执行检测，避免产生误导性结果。")
-                      add()
-                      failed_count += 1
-                      report_failed = True
-                      continue
-
-                  dry = run_patch(patch_file, True)
-                  output = dry.stdout or ""
-                  offset, fuzz, failed_hunks, has_diagnostic = classify(output, dry.returncode)
-                  filtered = filter_abnormal_output(output)
-
-                  abnormal = bool(offset or fuzz or failed_hunks or has_diagnostic or dry.returncode != 0)
-
-                  if abnormal:
-                      abnormal_count += 1
-                      offset_count += offset
-                      fuzz_count += fuzz
-                      failed_count += failed_hunks
-
-                      add("- **状态：发现异常**")
-                      add(f"- 检测命令退出码：`{dry.returncode}`")
-                      if offset:
-                          add(f"- Offset 相关日志：`{offset}` 条")
-                      if fuzz:
-                          add(f"- Fuzz 相关日志：`{fuzz}` 条")
-                      if failed_hunks:
-                          add(f"- 失败 Hunk：`{failed_hunks}` 个")
-                      if dry.returncode != 0 and not failed_hunks:
-                          add("- 补丁检测命令执行失败或补丁无法完整应用。")
-                      add()
-                      add("**异常日志：**")
-                      add()
-                      add("```text")
-                      if filtered:
-                          add("\n".join(filtered))
-                      else:
-                          # 兜底：非零退出但没有匹配到已知异常格式时，保留完整输出。
-                          add(output.strip() or "检测命令未输出可识别信息。")
-                      add("```")
-                      add()
-                  else:
-                      passed += 1
-                      add("- **状态：正常**")
-                      add("- 未发现 Offset、Fuzz 或 Hunk 失败。")
-                      add()
-
-                  # 无论补丁是否异常，只要存在 Hunk 结果或诊断信息就展示；
-                  # 仅过滤没有任何问题/匹配信息的普通 patching file 行。
-                  if not abnormal and filtered:
-                      add("**Hunk 检测日志：**")
-                      add()
-                      add("```text")
-                      add("\n".join(filtered))
-                      add("```")
-                      add()
-
-                  # dry-run 成功才真正应用到临时源码，保证后续补丁按顺序检测。
-                  # 即使存在 offset/fuzz，也继续应用，以便后续补丁基于真实应用后的状态检测。
-                  if dry.returncode == 0:
-                      applied = run_patch(patch_file, False)
-                      if applied.returncode != 0:
-                          chain_broken = True
-                          report_failed = True
-                          add("**实际应用异常：**")
-                          add()
-                          add("```text")
-                          actual_filtered = filter_abnormal_output(applied.stdout or "")
-                          add("\n".join(actual_filtered) if actual_filtered else (applied.stdout or "").strip())
-                          add("```")
-                          add()
-                  else:
-                      chain_broken = True
-                      report_failed = True
-
-                  if abnormal:
-                      report_failed = True
-
-          add("---")
-          add("## 检测汇总")
-          add()
-          add(f"- 补丁总数：**{total}**")
-          add(f"- 无异常：**{passed}**")
-          add(f"- 存在异常：**{abnormal_count}**")
-          add(f"- Offset 日志计数：**{offset_count}**")
-          add(f"- Fuzz 日志计数：**{fuzz_count}**")
-          add(f"- 失败 Hunk：**{failed_count}**")
-          add(f"- 补丁链状态：**{'已中断' if chain_broken else '完整'}**")
-          add()
-
-          if report_failed:
-              add("**最终结果：检测到异常，请根据上方日志修复补丁。**")
-          else:
-              add("**最终结果：所有补丁均正常，没有发现 Offset、Fuzz 或 Hunk 失败。**")
-
-          report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          print(f"检测报告已生成：{report_path}")
-          print(f"补丁总数：{total}；正常：{passed}；异常：{abnormal_count}")
-          print(f"Offset：{offset_count}；Fuzz：{fuzz_count}；失败 Hunk：{failed_count}")
-
-          if report_failed:
+              print("错误：patches 目录中没有找到 .patch 或 .diff 文件。")
               sys.exit(1)
+
+          kernel_commit = subprocess.check_output(
+              ["git", "-C", str(KERNEL_DIR), "rev-parse", "HEAD"],
+              text=True
+          ).strip()
+
+          report = [
+              "# 内核补丁检测报告",
+              "",
+              f"- 检测时间（UTC）：{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}",
+              "- 内核仓库：`Guxin12/android_kernel_xiaomi_marble`",
+              f"- 内核提交：`{kernel_commit}`",
+              "- 源码获取：默认分支最新提交，浅克隆（`fetch-depth: 1`）",
+              "- 日志规则：仅过滤 `patching file xxx`，保留全部 Hunk 结果及错误信息",
+              "",
+              "## 补丁检测结果",
+              "",
+          ]
+
+          total = len(patches)
+          passed = 0
+          failed = 0
+          offset_count = 0
+          fuzz_count = 0
+          failed_hunks = 0
+          chain_broken = False
+
+          for index, patch_file in enumerate(patches, 1):
+              name = str(patch_file.relative_to(PATCH_DIR))
+              print(f"[{index}/{total}] 正在检测：{name}")
+
+              report.extend([f"### {index}. `{name}`", ""])
+
+              if chain_broken:
+                  failed += 1
+                  report.extend([
+                      "- **状态：未检测**",
+                      "- 原因：前序补丁未能成功应用，当前源码状态不可靠。",
+                      "",
+                  ])
+                  continue
+
+              dry_status, dry_output = run_patch(patch_file, dry_run=True)
+              filtered = visible_log(dry_output)
+
+              patch_offset = sum(
+                  1 for line in dry_output.splitlines()
+                  if "offset" in line.lower()
+              )
+              patch_fuzz = sum(
+                  1 for line in dry_output.splitlines()
+                  if "fuzz" in line.lower()
+              )
+              patch_failed_hunks = sum(
+                  1 for line in dry_output.splitlines()
+                  if "hunk #" in line.lower() and "failed" in line.lower()
+              )
+
+              offset_count += patch_offset
+              fuzz_count += patch_fuzz
+              failed_hunks += patch_failed_hunks
+
+              abnormal = (
+                  dry_status != 0
+                  or patch_offset > 0
+                  or patch_fuzz > 0
+                  or patch_failed_hunks > 0
+              )
+
+              if abnormal:
+                  failed += 1
+                  report.append("- **状态：发现异常**")
+              else:
+                  passed += 1
+                  report.append("- **状态：通过**")
+
+              report.extend([
+                  f"- 检测命令退出码：`{dry_status}`",
+                  f"- Offset：`{patch_offset}`",
+                  f"- Fuzz：`{patch_fuzz}`",
+                  f"- 失败 Hunk：`{patch_failed_hunks}`",
+                  "",
+                  "**检测日志：**",
+                  "",
+                  "```text",
+              ])
+
+              if filtered:
+                  report.extend(filtered)
+              elif dry_status == 0:
+                  report.append("没有需要显示的 Hunk 或异常日志。")
+              else:
+                  report.append("补丁检测失败，但命令没有返回可显示的日志。")
+
+              report.extend(["```", ""])
+
+              # dry-run 成功后才应用到临时源码。
+              # Offset/Fuzz 虽然会判定补丁异常，但仍实际应用，
+              # 使后续补丁尽可能基于前序补丁的真实应用结果检测。
+              if dry_status == 0:
+                  apply_status, apply_output = run_patch(patch_file)
+                  if apply_status != 0:
+                      if not abnormal:
+                          failed += 1
+                          passed -= 1
+                      chain_broken = True
+                      report.extend([
+                          "**实际应用失败：** dry-run 与实际应用结果不一致。",
+                          "",
+                          "```text",
+                          *visible_log(apply_output),
+                          "```",
+                          "",
+                      ])
+                  if abnormal:
+                      # 即使补丁可应用，只要有 offset/fuzz，仍判定整个工作流失败。
+                      pass
+              else:
+                  chain_broken = True
+                  report.extend([
+                      "**补丁未能通过预检测，因此没有应用到临时源码。**",
+                      "",
+                  ])
+
+              report.append("---")
+              report.append("")
+
+          report.extend([
+              "## 检测汇总",
+              "",
+              "| 项目 | 数量 |",
+              "|---|---:|",
+              f"| 补丁总数 | {total} |",
+              f"| 通过 | {passed} |",
+              f"| 失败或异常 | {failed} |",
+              f"| Offset 日志 | {offset_count} |",
+              f"| Fuzz 日志 | {fuzz_count} |",
+              f"| 失败 Hunk | {failed_hunks} |",
+              f"| 补丁链状态 | {'中断' if chain_broken else '完整'} |",
+              "",
+              (
+                  "**最终结果：全部补丁通过，没有发现偏移、模糊匹配或 Hunk 失败。**"
+                  if failed == 0
+                  else "**最终结果：发现异常补丁，请根据上方日志修复。**"
+              ),
+              "",
+          ])
+
+          REPORT.parent.mkdir(parents=True, exist_ok=True)
+          REPORT.write_text("\n".join(report), encoding="utf-8")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(report))
+
+          print("")
+          print("========== 补丁检测汇总 ==========")
+          print(f"补丁总数：{total}")
+          print(f"通过：{passed}")
+          print(f"失败或异常：{failed}")
+          print(f"Offset：{offset_count}")
+          print(f"Fuzz：{fuzz_count}")
+          print(f"失败 Hunk：{failed_hunks}")
+          print(f"报告：{REPORT}")
+
+          if failed:
+              sys.exit(1)
+
+          print("所有补丁均通过检测。")
           PY
 
-      - name: 上传补丁异常检测报告
+      - name: 上传补丁检测报告
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: 内核补丁异常检测报告
-          path: ${{ runner.temp }}/内核补丁异常检测报告.md
+          name: 内核补丁检测报告
+          path: ${{ runner.temp }}/内核补丁检测报告.md
           if-no-files-found: ignore
           retention-days: 30

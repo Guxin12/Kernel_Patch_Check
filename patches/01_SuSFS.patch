@@ -102,7 +102,7 @@ index 16da4778c..4c1d4860f 100644
  
  #include <linux/uaccess.h>
  #include <asm/mmu_context.h>
-@@ -1889,6 +1892,23 @@ static int bprm_execve(struct linux_binprm *bprm,
+@@ -1871,6 +1874,23 @@ static int bprm_execve(struct linux_binprm *bprm,
  	return retval;
  }
  
@@ -126,7 +126,7 @@ index 16da4778c..4c1d4860f 100644
  static int do_execveat_common(int fd, struct filename *filename,
  			      struct user_arg_ptr argv,
  			      struct user_arg_ptr envp,
-@@ -1896,10 +1916,42 @@ static int do_execveat_common(int fd, struct filename *filename,
+@@ -1878,10 +1898,42 @@ static int do_execveat_common(int fd, struct filename *filename,
  {
  	struct linux_binprm *bprm;
  	int retval;
@@ -169,7 +169,7 @@ index 16da4778c..4c1d4860f 100644
  	/*
  	 * We move the actual failure in case of RLIMIT_NPROC excess from
  	 * set*uid() to execve() because too many poorly written programs
-@@ -1966,6 +2018,22 @@ static int do_execveat_common(int fd, struct filename *filename,
+@@ -1948,6 +2000,22 @@ static int do_execveat_common(int fd, struct filename *filename,
  	}
  
  	retval = bprm_execve(bprm, fd, filename, flags);
@@ -438,7 +438,7 @@ index 40e10b159..9f058a72a 100644
  
  	return walk_component(nd, WALK_TRAILING);
  }
-@@ -3214,15 +3331,39 @@ static struct dentry *lookup_open(struct nameidata *nd, struct file *file,
+@@ -3172,15 +3289,39 @@ static struct dentry *lookup_open(struct nameidata *nd, struct file *file,
  	int error, create_error = 0;
  	umode_t mode = op->mode;
  	DECLARE_WAIT_QUEUE_HEAD_ONSTACK(wq);
@@ -478,7 +478,7 @@ index 40e10b159..9f058a72a 100644
  			if (IS_ERR(dentry))
  				return dentry;
  		}
-@@ -3320,6 +3461,9 @@ static const char *open_last_lookups(struct nameidata *nd,
+@@ -3278,6 +3419,9 @@ static const char *open_last_lookups(struct nameidata *nd,
  	struct inode *inode;
  	struct dentry *dentry;
  	const char *res;
@@ -488,7 +488,7 @@ index 40e10b159..9f058a72a 100644
  
  	nd->flags |= op->intent;
  
-@@ -3496,9 +3640,30 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
+@@ -3454,9 +3598,30 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
  		const struct open_flags *op,
  		struct file *file)
  {
@@ -519,7 +519,7 @@ index 40e10b159..9f058a72a 100644
  	if (unlikely(error))
  		return error;
  	error = mnt_want_write(path.mnt);
-@@ -3526,9 +3691,30 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
+@@ -3484,9 +3649,30 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
  
  static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
  {
@@ -550,7 +550,7 @@ index 40e10b159..9f058a72a 100644
  		audit_inode(nd->name, path.dentry, 0);
  		error = vfs_open(&path, file);
  		path_put(&path);
-@@ -3539,6 +3725,11 @@ static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
+@@ -3497,6 +3683,11 @@ static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
  static struct file *path_openat(struct nameidata *nd,
  			const struct open_flags *op, unsigned flags)
  {
@@ -562,7 +562,7 @@ index 40e10b159..9f058a72a 100644
  	struct file *file;
  	int error;
  
-@@ -3555,10 +3746,33 @@ static struct file *path_openat(struct nameidata *nd,
+@@ -3513,10 +3704,33 @@ static struct file *path_openat(struct nameidata *nd,
  		while (!(error = link_path_walk(s, nd)) &&
  		       (s = open_last_lookups(nd, file, op)) != NULL)
  			;
@@ -596,7 +596,7 @@ index 40e10b159..9f058a72a 100644
  	if (likely(!error)) {
  		if (likely(file->f_mode & FMODE_OPENED))
  			return file;
-@@ -4746,6 +4960,11 @@ int readlink_copy(char __user *buffer, int buflen, const char *link)
+@@ -4704,6 +4918,11 @@ int readlink_copy(char __user *buffer, int buflen, const char *link)
   *
   * Does not call security hook.
   */
@@ -608,7 +608,7 @@ index 40e10b159..9f058a72a 100644
  int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  {
  	struct inode *inode = d_inode(dentry);
-@@ -4755,7 +4974,18 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
+@@ -4713,7 +4932,18 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  
  	if (unlikely(!(inode->i_opflags & IOP_DEFAULT_READLINK))) {
  		if (unlikely(inode->i_op->readlink))
@@ -627,7 +627,7 @@ index 40e10b159..9f058a72a 100644
  
  		if (!d_is_symlink(dentry))
  			return -EINVAL;
-@@ -4771,6 +5001,15 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
+@@ -4729,6 +4959,15 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  		if (IS_ERR(link))
  			return PTR_ERR(link);
  	}
@@ -913,7 +913,7 @@ index 7981f78ea..aafcffce6 100644
  
 @@ -1059,6 +1266,11 @@ static struct mount *clone_mnt(struct mount *old, struct dentry *root,
  	mnt->mnt.mnt_flags = old->mnt.mnt_flags;
- 	mnt->mnt.mnt_flags &= ~(MNT_WRITE_HOLD|MNT_MARKED|MNT_INTERNAL|MNT_UMOUNT);
+ 	mnt->mnt.mnt_flags &= ~(MNT_WRITE_HOLD|MNT_MARKED|MNT_INTERNAL);
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 +	if (unlikely(is_mnt_ksu_unshared))
@@ -923,7 +923,7 @@ index 7981f78ea..aafcffce6 100644
  	atomic_inc(&sb->s_active);
  	mnt->mnt.mnt_sb = sb;
  	mnt->mnt.mnt_root = dget(root);
-@@ -3497,6 +3709,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
+@@ -3443,6 +3655,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
  	copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
  	if (user_ns != ns->user_ns)
  		copy_flags |= CL_SHARED_TO_SLAVE;
@@ -933,7 +933,7 @@ index 7981f78ea..aafcffce6 100644
  	new = copy_tree(old, old->mnt.mnt_root, copy_flags);
  	if (IS_ERR(new)) {
  		namespace_unlock();
-@@ -4299,3 +4514,43 @@ const struct proc_ns_operations mntns_operations = {
+@@ -4239,3 +4454,43 @@ const struct proc_ns_operations mntns_operations = {
  	.install	= mntns_install,
  	.owner		= mntns_owner,
  };
@@ -1174,7 +1174,7 @@ index d0884f38c..abe47e7a7 100644
  #include <trace/events/oom.h>
  #include "internal.h"
  #include "fd.h"
-@@ -1810,6 +1814,10 @@ static const char *proc_pid_get_link(struct dentry *dentry,
+@@ -1818,6 +1822,10 @@ static const char *proc_pid_get_link(struct dentry *dentry,
  	return ERR_PTR(error);
  }
  
@@ -1185,7 +1185,7 @@ index d0884f38c..abe47e7a7 100644
  static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
  {
  	char *tmp = (char *)__get_free_page(GFP_KERNEL);
-@@ -1819,6 +1827,17 @@ static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
+@@ -1827,6 +1835,17 @@ static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
  	if (!tmp)
  		return -ENOMEM;
  
@@ -1203,7 +1203,7 @@ index d0884f38c..abe47e7a7 100644
  	pathname = d_path(path, tmp, PAGE_SIZE);
  	len = PTR_ERR(pathname);
  	if (IS_ERR(pathname))
-@@ -2428,6 +2447,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
+@@ -2446,6 +2465,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
  	for (vma = mm->mmap, pos = 2; vma; vma = vma->vm_next) {
  		if (!vma->vm_file)
  			continue;
@@ -1698,7 +1698,7 @@ diff --git a/fs/read_write.c b/fs/read_write.c
 index 729c02a91..7521f9597 100644
 --- a/fs/read_write.c
 +++ b/fs/read_write.c
-@@ -643,8 +643,18 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
+@@ -639,8 +639,18 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
  	return ret;
  }
  
@@ -2089,7 +2089,7 @@ index c6a2e1098..911b6ce2b 100644
  
  	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |
  		      AT_STATX_SYNC_TYPE))
-@@ -190,14 +254,39 @@ static int vfs_statx(int dfd, const char __user *filename, int flags,
+@@ -190,12 +254,37 @@ static int vfs_statx(int dfd, const char __user *filename, int flags,
  		lookup_flags |= LOOKUP_EMPTY;
  
  retry:
@@ -2120,8 +2120,6 @@ index c6a2e1098..911b6ce2b 100644
 +		goto bypass_orig_flow;
 +	}
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
- 	if (error)
- 		goto out_path;
  	stat->mnt_id = real_mount(path.mnt)->mnt_id;
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +bypass_orig_flow:
@@ -2251,7 +2249,7 @@ index 27b3da60a..d6ba9c50f 100644
  #include <uapi/linux/mount.h>
  #include "internal.h"
  
-@@ -1093,6 +1096,11 @@ void emergency_thaw_all(void)
+@@ -1082,6 +1085,11 @@ void emergency_thaw_all(void)
  
  static DEFINE_IDA(unnamed_dev_ida);
  
@@ -2263,7 +2261,7 @@ index 27b3da60a..d6ba9c50f 100644
  /**
   * get_anon_bdev - Allocate a block device for filesystems which don't have one.
   * @p: Pointer to a dev_t.
-@@ -1108,6 +1116,22 @@ int get_anon_bdev(dev_t *p)
+@@ -1097,6 +1105,22 @@ int get_anon_bdev(dev_t *p)
  {
  	int dev;
  
@@ -2320,7 +2318,7 @@ diff --git a/kernel/sys.c b/kernel/sys.c
 index 1de01fab5..d964dd24c 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
-@@ -209,6 +209,10 @@ static int set_one_prio(struct task_struct *p, int niceval, int error)
+@@ -204,6 +204,10 @@ static int set_one_prio(struct task_struct *p, int niceval, int error)
  	return error;
  }
  
@@ -2331,7 +2329,7 @@ index 1de01fab5..d964dd24c 100644
  SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
  {
  	struct task_struct *g, *p;
-@@ -254,6 +258,10 @@ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
+@@ -249,6 +253,10 @@ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
  		if (!who)
  			uid = cred->uid;
  		else if (!uid_eq(uid, cred->uid)) {
@@ -2342,7 +2340,7 @@ index 1de01fab5..d964dd24c 100644
  			user = find_user(uid);
  			if (!user)
  				goto out_unlock;	/* No processes for this user */
-@@ -322,6 +330,10 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
+@@ -317,6 +325,10 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
  		if (!who)
  			uid = cred->uid;
  		else if (!uid_eq(uid, cred->uid)) {
@@ -2353,7 +2351,7 @@ index 1de01fab5..d964dd24c 100644
  			user = find_user(uid);
  			if (!user)
  				goto out_unlock;	/* No processes for this user */
-@@ -637,6 +649,9 @@ SYSCALL_DEFINE1(setuid, uid_t, uid)
+@@ -632,6 +644,9 @@ SYSCALL_DEFINE1(setuid, uid_t, uid)
  	return __sys_setuid(uid);
  }
  
@@ -2363,7 +2361,7 @@ index 1de01fab5..d964dd24c 100644
  
  /*
   * This function implements a generic ability to update ruid, euid,
-@@ -651,6 +666,10 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
+@@ -646,6 +661,10 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
  	kuid_t kruid, keuid, ksuid;
  	bool ruid_new, euid_new, suid_new;
  
@@ -2374,7 +2372,7 @@ index 1de01fab5..d964dd24c 100644
  	kruid = make_kuid(ns, ruid);
  	keuid = make_kuid(ns, euid);
  	ksuid = make_kuid(ns, suid);
-@@ -1314,12 +1333,21 @@ static int override_release(char __user *release, size_t len)
+@@ -1271,12 +1290,21 @@ static int override_release(char __user *release, size_t len)
  	return ret;
  }
  
@@ -2410,7 +2408,7 @@ index 5c22fdd1d..f72c2953a 100644
  #include <trace/hooks/mm.h>
  
  #include <trace/events/kmem.h>
-@@ -5688,12 +5691,21 @@ int __access_remote_vm(struct task_struct *tsk, struct mm_struct *mm,
+@@ -5665,12 +5668,21 @@ int __access_remote_vm(struct task_struct *tsk, struct mm_struct *mm,
  	if (mmap_read_lock_killable(mm))
  		return 0;
  
@@ -2436,14 +2434,13 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 index 54ad86d13..756f48023 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
-@@ -75,4 +75,6 @@ static int token_profit[0x10000];
+@@ -67,11 +67,12 @@ static int token_profit[0x10000];
  static unsigned char best_table[256][2];
  static unsigned char best_table_len[256];
  
 +static int ksu_susfs_symbol_hide;
-+
- static unsigned int sym_arr_last(const struct sym_arr *arr)
-@@ -112,6 +114,6 @@ static void usage(void)
+ 
+ static void usage(void)
  {
  	fprintf(stderr, "Usage: kallsyms [--all-symbols] "
 -			"[--base-relative] < in.map > out.S\n");
@@ -2451,7 +2448,7 @@ index 54ad86d13..756f48023 100644
  	exit(1);
  }
  
-@@ -122,6 +124,532 @@ static char *sym_name(const struct sym_entry *s)
+@@ -82,6 +83,532 @@ static char *sym_name(const struct sym_entry *s)
  
  static bool is_ignored_symbol(const char *name, char type)
  {
@@ -2984,7 +2981,7 @@ index 54ad86d13..756f48023 100644
  	/* Symbol names that exactly match to the following are ignored.*/
  	static const char * const ignored_symbols[] = {
  		/*
-@@ -178,6 +706,11 @@ static bool is_ignored_symbol(const char *name, char type)
+@@ -138,6 +665,11 @@ static bool is_ignored_symbol(const char *name, char type)
  
  	const char * const *p;
  
@@ -2996,7 +2993,7 @@ index 54ad86d13..756f48023 100644
  	for (p = ignored_symbols; *p; p++)
  		if (!strcmp(name, *p))
  			return true;
-@@ -924,6 +1457,8 @@ int main(int argc, char **argv)
+@@ -769,6 +1301,8 @@ int main(int argc, char **argv)
  		for (i = 1; i < argc; i++) {
  			if(strcmp(argv[i], "--all-symbols") == 0)
  				all_symbols = 1;
@@ -3009,7 +3006,7 @@ diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
 index 62d3f6653..0cf57cc0d 100755
 --- a/scripts/link-vmlinux.sh
 +++ b/scripts/link-vmlinux.sh
-@@ -274,6 +274,10 @@ kallsyms()
+@@ -262,6 +262,10 @@ kallsyms()
  		kallsymopt="${kallsymopt} --all-symbols"
  	fi
  
@@ -3083,7 +3080,7 @@ index 1623e87c5..a4d1ad3fa 100644
  
  /* SECMARK reference count */
  static atomic_t selinux_secmark_refcount = ATOMIC_INIT(0);
-@@ -3325,6 +3334,161 @@ static void selinux_inode_post_setxattr(struct dentry *dentry, const char *name,
+@@ -3320,6 +3329,161 @@ static void selinux_inode_post_setxattr(struct dentry *dentry, const char *name,
  	return;
  }
  
@@ -3245,7 +3242,7 @@ index 1623e87c5..a4d1ad3fa 100644
  static int selinux_inode_getxattr(struct dentry *dentry, const char *name)
  {
  	const struct cred *cred = current_cred();
-@@ -6602,6 +6766,161 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
+@@ -6588,6 +6752,161 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  	return error;
  }
  
@@ -3407,7 +3404,7 @@ index 1623e87c5..a4d1ad3fa 100644
  static int selinux_ismaclabel(const char *name)
  {
  	return (strcmp(name, XATTR_SELINUX_SUFFIX) == 0);
-@@ -7110,8 +7429,13 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
+@@ -7096,8 +7415,13 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
  	LSM_HOOK_INIT(inode_permission, selinux_inode_permission),
  	LSM_HOOK_INIT(inode_setattr, selinux_inode_setattr),
  	LSM_HOOK_INIT(inode_getattr, selinux_inode_getattr),
@@ -3421,7 +3418,7 @@ index 1623e87c5..a4d1ad3fa 100644
  	LSM_HOOK_INIT(inode_getxattr, selinux_inode_getxattr),
  	LSM_HOOK_INIT(inode_listxattr, selinux_inode_listxattr),
  	LSM_HOOK_INIT(inode_removexattr, selinux_inode_removexattr),
-@@ -7183,8 +7507,11 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
+@@ -7169,8 +7493,11 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
  	LSM_HOOK_INIT(d_instantiate, selinux_d_instantiate),
  
  	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
@@ -3657,7 +3654,7 @@ index 55ec17833..270d17749 100644
  struct convert_context_args {
  	struct selinux_state *state;
  	struct policydb *oldp;
-@@ -2254,11 +2261,22 @@ void selinux_policy_commit(struct selinux_state *state,
+@@ -2234,11 +2241,22 @@ void selinux_policy_commit(struct selinux_state *state,
  			pr_info("SELinux: Enabling MLS support...\n");
  	}
  
@@ -3680,7 +3677,7 @@ index 55ec17833..270d17749 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy. */
-@@ -3138,8 +3156,17 @@ int security_set_bools(struct selinux_state *state, u32 len, int *values)
+@@ -3119,8 +3137,17 @@ int security_set_bools(struct selinux_state *state, u32 len, int *values)
  	/* Re-evaluate the conditional rules in the copy */
  	evaluate_cond_nodes(&newpolicy->policydb);
  
@@ -3698,7 +3695,7 @@ index 55ec17833..270d17749 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy */
-@@ -4047,3 +4074,252 @@ int security_read_policy(struct selinux_state *state,
+@@ -4012,3 +4039,252 @@ int security_read_policy(struct selinux_state *state,
  	return 0;
  
  }

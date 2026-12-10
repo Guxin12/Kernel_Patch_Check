@@ -923,7 +923,7 @@ index 7981f78ea..aafcffce6 100644
  	atomic_inc(&sb->s_active);
  	mnt->mnt.mnt_sb = sb;
  	mnt->mnt.mnt_root = dget(root);
-@@ -3497,6 +3709,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
+@@ -3497,6 +3709,9 @@ struct mnt_namespace *copy_mnt_ns
  	copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
  	if (user_ns != ns->user_ns)
  		copy_flags |= CL_SHARED_TO_SLAVE;
@@ -933,7 +933,7 @@ index 7981f78ea..aafcffce6 100644
  	new = copy_tree(old, old->mnt.mnt_root, copy_flags);
  	if (IS_ERR(new)) {
  		namespace_unlock();
-@@ -4299,3 +4514,43 @@ const struct proc_ns_operations mntns_operations = {
+@@ -4294,3 +4509,43 @@ const struct proc_ns_operations mntns_operations
  	.install	= mntns_install,
  	.owner		= mntns_owner,
  };
@@ -2089,9 +2089,7 @@ index c6a2e1098..911b6ce2b 100644
  
  	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |
  		      AT_STATX_SYNC_TYPE))
-@@ -192,14 +256,39 @@ static int vfs_statx(int dfd, const char __user *filename, int flags,
- 		lookup_flags |= LOOKUP_EMPTY;
- 
+@@ -192,10 +256,35 @@ static int vfs_statx(int dfd, const char __user *filename, int flags,
  retry:
 +#ifdef CONFIG_KSU_SUSFS
 +	fname = getname_flags(filename, lookup_flags, NULL);
@@ -2114,8 +2112,6 @@ index c6a2e1098..911b6ce2b 100644
  		goto out;
  
  	error = vfs_getattr(&path, stat, request_mask, flags);
- 	if (error)
- 		goto out_path;
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +	if (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)) {
 +		stat->result_mask &= ~(STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT);
@@ -2436,31 +2432,13 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 index 54ad86d13..756f48023 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
-@@ -65,12 +65,13 @@
- /* A dynamic array of symbols, encoded by symbol index. */
- struct sym_arr {
- 	unsigned int *sym_indexes;
- 	unsigned int cnt, cap;
- };
- 
- static int token_profit[0x10000];
- static struct sym_arr token_syms[0x10000];
- 
- /* the table that holds the result of the compression */
- static unsigned char best_table[256][2];
+@@ -76,1 +76,2 @@
  static unsigned char best_table_len[256];
 +static int ksu_susfs_symbol_hide;
-@@ -109,8 +110,8 @@
- }
- 
- static void usage(void)
- {
- 	fprintf(stderr, "Usage: kallsyms [--all-symbols] "
+@@ -114,1 +115,1 @@
 -			"[--base-relative] < in.map > out.S\n");
 +			"[--base-relative] [--ksu-susfs-symbol-hide] < in.map > out.S\n");
- 	exit(1);
- }
-@@ -122,6 +123,532 @@ static char *sym_name(const struct sym_entry *s)
+@@ -118,6 +119,532 @@ static char *sym_name(const struct sym_entry *s)
  
  static bool is_ignored_symbol(const char *name, char type)
  {
@@ -2993,7 +2971,7 @@ index 54ad86d13..756f48023 100644
  	/* Symbol names that exactly match to the following are ignored.*/
  	static const char * const ignored_symbols[] = {
  		/*
-@@ -178,6 +705,11 @@ static bool is_ignored_symbol(const char *name, char type)
+@@ -179,6 +706,11 @@ static bool is_ignored_symbol(const char *name, char type)
  
  	const char * const *p;
  
@@ -3005,7 +2983,7 @@ index 54ad86d13..756f48023 100644
  	for (p = ignored_symbols; *p; p++)
  		if (!strcmp(name, *p))
  			return true;
-@@ -924,6 +1456,8 @@ int main(int argc, char **argv)
+@@ -920,6 +1452,8 @@ int main(int argc, char **argv)
  		for (i = 1; i < argc; i++) {
  			if(strcmp(argv[i], "--all-symbols") == 0)
  				all_symbols = 1;

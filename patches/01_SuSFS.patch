@@ -49,7 +49,7 @@ index c8878647d..17c22376d 100644
  				break;
  
 diff --git a/drivers/input/input.c b/drivers/input/input.c
-index 9190aa182..89889bcf0 100644
+index c648b31a0..8055ea0d9 100644
 --- a/drivers/input/input.c
 +++ b/drivers/input/input.c
 @@ -375,11 +375,22 @@ static int input_get_disposition(struct input_dev *dev,
@@ -76,7 +76,7 @@ index 9190aa182..89889bcf0 100644
  		add_input_randomness(type, code, value);
  
 diff --git a/fs/Makefile b/fs/Makefile
-index c7851875b..e951f5487 100644
+index c5620135f..ab64a0b47 100644
 --- a/fs/Makefile
 +++ b/fs/Makefile
 @@ -18,6 +18,8 @@ obj-y :=	open.o read_write.o file_table.o super.o \
@@ -89,7 +89,7 @@ index c7851875b..e951f5487 100644
  obj-y +=	buffer.o block_dev.o direct-io.o mpage.o
  else
 diff --git a/fs/exec.c b/fs/exec.c
-index 16da4778c..4c1d4860f 100644
+index 5ed38418a..25065f901 100644
 --- a/fs/exec.c
 +++ b/fs/exec.c
 @@ -64,6 +64,9 @@
@@ -193,7 +193,7 @@ index 16da4778c..4c1d4860f 100644
  	free_bprm(bprm);
  
 diff --git a/fs/namei.c b/fs/namei.c
-index 40e10b159..9f058a72a 100644
+index edb563c1e..e4286b0c2 100644
 --- a/fs/namei.c
 +++ b/fs/namei.c
 @@ -39,6 +39,9 @@
@@ -644,7 +644,7 @@ index 40e10b159..9f058a72a 100644
  	do_delayed_call(&done);
  	return res;
 diff --git a/fs/namespace.c b/fs/namespace.c
-index 7981f78ea..aafcffce6 100644
+index 067d4c169..fbbde2bad 100644
 --- a/fs/namespace.c
 +++ b/fs/namespace.c
 @@ -30,10 +30,21 @@
@@ -923,7 +923,7 @@ index 7981f78ea..aafcffce6 100644
  	atomic_inc(&sb->s_active);
  	mnt->mnt.mnt_sb = sb;
  	mnt->mnt.mnt_root = dget(root);
-@@ -3497,6 +3709,9 @@ struct mnt_namespace *copy_mnt_ns
+@@ -3497,6 +3709,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
  	copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
  	if (user_ns != ns->user_ns)
  		copy_flags |= CL_SHARED_TO_SLAVE;
@@ -933,7 +933,7 @@ index 7981f78ea..aafcffce6 100644
  	new = copy_tree(old, old->mnt.mnt_root, copy_flags);
  	if (IS_ERR(new)) {
  		namespace_unlock();
-@@ -4294,3 +4509,43 @@ const struct proc_ns_operations mntns_operations
+@@ -4299,3 +4514,43 @@ const struct proc_ns_operations mntns_operations = {
  	.install	= mntns_install,
  	.owner		= mntns_owner,
  };
@@ -1160,7 +1160,7 @@ index 1438eb643..d873f76a6 100644
  		goto out;
  
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index d0884f38c..abe47e7a7 100644
+index 230518b1f..b302f7314 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -99,6 +99,10 @@
@@ -1241,7 +1241,7 @@ index 2e244ada1..ca76c06d0 100644
  		seq_puts(m, saved_boot_config);
  	return 0;
 diff --git a/fs/proc/fd.c b/fs/proc/fd.c
-index 6b634c0a9..fd84e50b5 100644
+index 1709fc8d3..f9f9b013c 100644
 --- a/fs/proc/fd.c
 +++ b/fs/proc/fd.c
 @@ -13,11 +13,22 @@
@@ -1695,7 +1695,7 @@ index eafb75755..34b4a4cb3 100644
  }
  
 diff --git a/fs/read_write.c b/fs/read_write.c
-index 729c02a91..7521f9597 100644
+index 60f080103..1359b87ed 100644
 --- a/fs/read_write.c
 +++ b/fs/read_write.c
 @@ -643,8 +643,18 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
@@ -1984,7 +1984,7 @@ index 09e8ed7d4..9403772d1 100644
  	if (error >= 0)
  		error = buf.error;
 diff --git a/fs/stat.c b/fs/stat.c
-index c6a2e1098..911b6ce2b 100644
+index a1c619b31..d627510ab 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
 @@ -17,6 +17,9 @@
@@ -2089,7 +2089,9 @@ index c6a2e1098..911b6ce2b 100644
  
  	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |
  		      AT_STATX_SYNC_TYPE))
-@@ -192,10 +256,35 @@ static int vfs_statx(int dfd, const char __user *filename, int flags,
+@@ -190,14 +254,39 @@ static int vfs_statx(int dfd, const char __user *filename, int flags,
+ 		lookup_flags |= LOOKUP_EMPTY;
+ 
  retry:
 +#ifdef CONFIG_KSU_SUSFS
 +	fname = getname_flags(filename, lookup_flags, NULL);
@@ -2104,24 +2106,26 @@ index c6a2e1098..911b6ce2b 100644
 +
 +orig_flow:
 +	error = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
-+	// no putname(fname) here as filename_lookup() has it done for us already;
++	/* no putname(fname) here as filename_lookup() has it done for us already */
 +#else
  	error = user_path_at(dfd, filename, lookup_flags, &path);
-+#endif // #ifdef CONFIG_KSU_SUSFS
++#endif /* CONFIG_KSU_SUSFS */
  	if (error)
  		goto out;
  
  	error = vfs_getattr(&path, stat, request_mask, flags);
+ 	if (error)
+ 		goto out_path;
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +	if (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)) {
 +		stat->result_mask &= ~(STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT);
 +		goto bypass_orig_flow;
 +	}
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++#endif /* CONFIG_KSU_SUSFS_SUS_KSTAT */
  	stat->mnt_id = real_mount(path.mnt)->mnt_id;
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +bypass_orig_flow:
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++#endif /* CONFIG_KSU_SUSFS_SUS_KSTAT */
  	stat->result_mask |= STATX_MNT_ID;
  	if (path.mnt->mnt_root == path.dentry)
  		stat->attributes |= STATX_ATTR_MOUNT_ROOT;
@@ -2234,7 +2238,7 @@ index d42b44dc0..c474b7373 100644
  	if (!error)
  		buf->f_flags = calculate_f_flags(path->mnt);
 diff --git a/fs/super.c b/fs/super.c
-index 27b3da60a..d6ba9c50f 100644
+index 9b86e9a9a..75e262c06 100644
 --- a/fs/super.c
 +++ b/fs/super.c
 @@ -37,6 +37,9 @@
@@ -2283,7 +2287,7 @@ index 27b3da60a..d6ba9c50f 100644
  	 * Many userspace utilities consider an FSID of 0 invalid.
  	 * Always return at least 1 from get_anon_bdev.
 diff --git a/kernel/reboot.c b/kernel/reboot.c
-index c1df842fb..6e814b360 100644
+index 38c934297..72e294617 100644
 --- a/kernel/reboot.c
 +++ b/kernel/reboot.c
 @@ -302,6 +302,9 @@ EXPORT_SYMBOL_GPL(kernel_power_off);
@@ -2313,7 +2317,7 @@ index c1df842fb..6e814b360 100644
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
 diff --git a/kernel/sys.c b/kernel/sys.c
-index 1de01fab5..d964dd24c 100644
+index cc5143f67..5c7ed987c 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
 @@ -209,6 +209,10 @@ static int set_one_prio(struct task_struct *p, int niceval, int error)
@@ -2393,7 +2397,7 @@ index 1de01fab5..d964dd24c 100644
  	if (copy_to_user(name, &tmp, sizeof(tmp)))
  		return -EFAULT;
 diff --git a/mm/memory.c b/mm/memory.c
-index 5c22fdd1d..f72c2953a 100644
+index 6ec2650f6..8f3c63e27 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -74,6 +74,9 @@
@@ -2429,16 +2433,28 @@ index 5c22fdd1d..f72c2953a 100644
  				gup_flags, &page, &vma, NULL);
  		if (ret <= 0) {
 diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
-index 54ad86d13..756f48023 100644
+index 466e03402..4b0f93721 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
-@@ -76,1 +76,2 @@
+@@ -75,6 +75,8 @@ static struct sym_arr token_syms[0x10000];
+ static unsigned char best_table[256][2];
  static unsigned char best_table_len[256];
+ 
 +static int ksu_susfs_symbol_hide;
-@@ -114,1 +115,1 @@
++
+ static unsigned int sym_arr_last(const struct sym_arr *arr)
+ {
+ 	return arr->cnt ? arr->sym_indexes[arr->cnt - 1] : UINT_MAX;
+@@ -111,7 +113,7 @@ static void sym_arr_free(struct sym_arr *arr)
+ static void usage(void)
+ {
+ 	fprintf(stderr, "Usage: kallsyms [--all-symbols] "
 -			"[--base-relative] < in.map > out.S\n");
 +			"[--base-relative] [--ksu-susfs-symbol-hide] < in.map > out.S\n");
-@@ -118,6 +119,532 @@ static char *sym_name(const struct sym_entry *s)
+ 	exit(1);
+ }
+ 
+@@ -122,6 +124,532 @@ static char *sym_name(const struct sym_entry *s)
  
  static bool is_ignored_symbol(const char *name, char type)
  {
@@ -2971,7 +2987,7 @@ index 54ad86d13..756f48023 100644
  	/* Symbol names that exactly match to the following are ignored.*/
  	static const char * const ignored_symbols[] = {
  		/*
-@@ -179,6 +706,11 @@ static bool is_ignored_symbol(const char *name, char type)
+@@ -178,6 +706,11 @@ static bool is_ignored_symbol(const char *name, char type)
  
  	const char * const *p;
  
@@ -2983,7 +2999,7 @@ index 54ad86d13..756f48023 100644
  	for (p = ignored_symbols; *p; p++)
  		if (!strcmp(name, *p))
  			return true;
-@@ -920,6 +1452,8 @@ int main(int argc, char **argv)
+@@ -924,6 +1457,8 @@ int main(int argc, char **argv)
  		for (i = 1; i < argc; i++) {
  			if(strcmp(argv[i], "--all-symbols") == 0)
  				all_symbols = 1;
@@ -2993,7 +3009,7 @@ index 54ad86d13..756f48023 100644
  				absolute_percpu = 1;
  			else if (strcmp(argv[i], "--base-relative") == 0)
 diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
-index 62d3f6653..0cf57cc0d 100755
+index 614840b00..10b932677 100755
 --- a/scripts/link-vmlinux.sh
 +++ b/scripts/link-vmlinux.sh
 @@ -274,6 +274,10 @@ kallsyms()
@@ -3008,7 +3024,7 @@ index 62d3f6653..0cf57cc0d 100755
  		kallsymopt="${kallsymopt} --absolute-percpu"
  	fi
 diff --git a/security/selinux/avc.c b/security/selinux/avc.c
-index 7804256b7..c0e72d6dd 100644
+index 2bd6fc690..be2379c9d 100644
 --- a/security/selinux/avc.c
 +++ b/security/selinux/avc.c
 @@ -47,6 +47,12 @@
@@ -3051,7 +3067,7 @@ index 7804256b7..c0e72d6dd 100644
  	audit_log_format(ab, " tclass=%s", tclass);
  
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
-index 1623e87c5..a4d1ad3fa 100644
+index 06f523040..30d8d1d4e 100644
 --- a/security/selinux/hooks.c
 +++ b/security/selinux/hooks.c
 @@ -105,6 +105,15 @@
@@ -3422,7 +3438,7 @@ index 1623e87c5..a4d1ad3fa 100644
  	LSM_HOOK_INIT(secctx_to_secid, selinux_secctx_to_secid),
  	LSM_HOOK_INIT(release_secctx, selinux_release_secctx),
 diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
-index 7415f49a3..cc0f07146 100644
+index 6fe9d0cea..5c860317d 100644
 --- a/security/selinux/selinuxfs.c
 +++ b/security/selinux/selinuxfs.c
 @@ -42,6 +42,21 @@
@@ -3627,7 +3643,7 @@ index 7415f49a3..cc0f07146 100644
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index 55ec17833..270d17749 100644
+index ade5d709c..be4753b7e 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
 @@ -68,6 +68,13 @@

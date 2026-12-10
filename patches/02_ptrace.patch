@@ -1,7 +1,9 @@
-diff -u a/include/linux/ptrace.h b/include/linux/ptrace.h
---- a/include/linux/ptrace.h	2025-05-28 18:03:31.626573191 +0000
-+++ b/include/linux/ptrace.h	2025-05-28 18:22:37.777878766 +0000
-@@ -53,7 +53,7 @@
+
+diff --git a/include/linux/ptrace.h b/include/linux/ptrace.h
+index ae7dbdfa3..54885a63e 100644
+--- a/include/linux/ptrace.h
++++ b/include/linux/ptrace.h
+@@ -53,7 +53,7 @@ extern int ptrace_writedata(struct task_struct *tsk, char __user *src, unsigned
  extern void ptrace_disable(struct task_struct *);
  extern int ptrace_request(struct task_struct *child, long request,
  			  unsigned long addr, unsigned long data);
@@ -10,7 +12,7 @@ diff -u a/include/linux/ptrace.h b/include/linux/ptrace.h
  extern void __ptrace_link(struct task_struct *child,
  			  struct task_struct *new_parent,
  			  const struct cred *ptracer_cred);
-@@ -148,8 +148,7 @@
+@@ -148,8 +148,7 @@ static inline bool ptrace_event_enabled(struct task_struct *task, int event)
  static inline void ptrace_event(int event, unsigned long message)
  {
  	if (unlikely(ptrace_event_enabled(current, event))) {
@@ -20,10 +22,59 @@ diff -u a/include/linux/ptrace.h b/include/linux/ptrace.h
  	} else if (event == PTRACE_EVENT_EXEC) {
  		/* legacy EXEC report via SIGTRAP */
  		if ((current->ptrace & (PT_PTRACED|PT_SEIZED)) == PT_PTRACED)
-diff -u a/kernel/signal.c b/kernel/signal.c
---- a/kernel/signal.c	2025-05-28 18:03:08.850551845 +0000
-+++ b/kernel/signal.c	2025-05-28 18:15:35.463720730 +0000
-@@ -2138,7 +2138,7 @@
+diff --git a/include/linux/tracehook.h b/include/linux/tracehook.h
+index ee9ab7dbc..96452599d 100644
+--- a/include/linux/tracehook.h
++++ b/include/linux/tracehook.h
+@@ -62,8 +62,7 @@ static inline int ptrace_report_syscall(struct pt_regs *regs,
+ 	if (!(ptrace & PT_PTRACED))
+ 		return 0;
+ 
+-	current->ptrace_message = message;
+-	ptrace_notify(SIGTRAP | ((ptrace & PT_TRACESYSGOOD) ? 0x80 : 0));
++	ptrace_notify(SIGTRAP | ((ptrace & PT_TRACESYSGOOD) ? 0x80 : 0), message);
+ 
+ 	/*
+ 	 * this isn't the same as continuing with a signal, but it will do
+@@ -143,7 +142,7 @@ static inline void tracehook_report_syscall_exit(struct pt_regs *regs, int step)
+ static inline void tracehook_signal_handler(int stepping)
+ {
+ 	if (stepping)
+-		ptrace_notify(SIGTRAP);
++		ptrace_notify(SIGTRAP, 0);
+ }
+ 
+ /**
+diff --git a/kernel/ptrace.c b/kernel/ptrace.c
+index fb21c2bf5..3252a3640 100644
+--- a/kernel/ptrace.c
++++ b/kernel/ptrace.c
+@@ -613,6 +613,10 @@ static int ptrace_detach(struct task_struct *child, unsigned int data)
+ 	 * the comment in ptrace_resume().
+ 	 */
+ 	child->exit_code = data;
++
++	/* Reset ptrace_message to avoid stale PID leaks */
++	child->ptrace_message = 0;
++
+ 	__ptrace_detach(current, child);
+ 	write_unlock_irq(&tasklist_lock);
+ 
+@@ -893,6 +897,9 @@ static int ptrace_resume(struct task_struct *child, long request,
+ 	if (need_siglock)
+ 		spin_unlock_irq(&child->sighand->siglock);
+ 
++	/* Clear ptrace_message to avoid leaking stale event data (e.g., zygote PID) */
++	child->ptrace_message = 0;
++
+ 	return 0;
+ }
+ 
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 9635e0ceb..7d40bb36a 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2138,7 +2138,7 @@ static inline bool may_ptrace_stop(void)
   * If we actually decide not to stop at all because the tracer
   * is gone, we keep current->exit_code unless clear_code.
   */
@@ -32,7 +83,7 @@ diff -u a/kernel/signal.c b/kernel/signal.c
  	__releases(&current->sighand->siglock)
  	__acquires(&current->sighand->siglock)
  {
-@@ -2183,7 +2183,7 @@
+@@ -2183,7 +2183,7 @@ static void ptrace_stop(int exit_code, int why, int clear_code, kernel_siginfo_t
  	 * [L]         task_is_traced()		[S] task_clear_jobctl_trapping();
  	 */
  	smp_wmb();
@@ -41,7 +92,7 @@ diff -u a/kernel/signal.c b/kernel/signal.c
  	current->last_siginfo = info;
  	current->exit_code = exit_code;
  
-@@ -2262,7 +2262,7 @@
+@@ -2262,7 +2262,7 @@ static void ptrace_stop(int exit_code, int why, int clear_code, kernel_siginfo_t
  	 */
  	spin_lock_irq(&current->sighand->siglock);
  	current->last_siginfo = NULL;
@@ -50,7 +101,7 @@ diff -u a/kernel/signal.c b/kernel/signal.c
  	/* LISTENING can be set only during STOP traps, clear it */
  	current->jobctl &= ~JOBCTL_LISTENING;
  
-@@ -2274,7 +2274,7 @@
+@@ -2274,7 +2274,7 @@ static void ptrace_stop(int exit_code, int why, int clear_code, kernel_siginfo_t
  	recalc_sigpending_tsk(current);
  }
  
@@ -59,7 +110,7 @@ diff -u a/kernel/signal.c b/kernel/signal.c
  {
  	kernel_siginfo_t info;
  
-@@ -2285,17 +2285,17 @@
+@@ -2285,17 +2285,17 @@ static void ptrace_do_notify(int signr, int exit_code, int why)
  	info.si_uid = from_kuid_munged(current_user_ns(), current_uid());
  
  	/* Let the debugger run.  */
@@ -80,7 +131,7 @@ diff -u a/kernel/signal.c b/kernel/signal.c
  	spin_unlock_irq(&current->sighand->siglock);
  }
  
-@@ -2450,10 +2450,10 @@
+@@ -2450,10 +2450,10 @@ static void do_jobctl_trap(void)
  			signr = SIGTRAP;
  		WARN_ON_ONCE(!signr);
  		ptrace_do_notify(signr, signr | (PTRACE_EVENT_STOP << 8),
@@ -93,7 +144,7 @@ diff -u a/kernel/signal.c b/kernel/signal.c
  		current->exit_code = 0;
  	}
  }
-@@ -2515,7 +2515,7 @@
+@@ -2515,7 +2515,7 @@ static int ptrace_signal(int signr, kernel_siginfo_t *info)
  	 * comment in dequeue_signal().
  	 */
  	current->jobctl |= JOBCTL_STOP_DEQUEUED;
@@ -102,48 +153,4 @@ diff -u a/kernel/signal.c b/kernel/signal.c
  
  	/* We're back.  Did the debugger cancel the sig?  */
  	signr = current->exit_code;
-diff -u a/include/linux/tracehook.h b/include/linux/tracehook.h
---- a/include/linux/tracehook.h	2025-05-28 18:03:39.918809972 +0000
-+++ b/include/linux/tracehook.h	2025-05-28 18:28:20.753154339 +0000
-@@ -62,8 +62,7 @@
- 	if (!(ptrace & PT_PTRACED))
- 		return 0;
  
--	current->ptrace_message = message;
--	ptrace_notify(SIGTRAP | ((ptrace & PT_TRACESYSGOOD) ? 0x80 : 0));
-+	ptrace_notify(SIGTRAP | ((ptrace & PT_TRACESYSGOOD) ? 0x80 : 0), message);
- 
- 	/*
- 	 * this isn't the same as continuing with a signal, but it will do
-@@ -143,7 +142,7 @@
- static inline void tracehook_signal_handler(int stepping)
- {
- 	if (stepping)
--		ptrace_notify(SIGTRAP);
-+		ptrace_notify(SIGTRAP, 0);
- }
- 
- /**
-diff -u a/kernel/ptrace.c b/kernel/ptrace.c
---- a/kernel/ptrace.c	2025-05-28 18:03:08.850551845 +0000
-+++ b/kernel/ptrace.c	2025-05-28 18:15:35.463720730 +0000
-@@ -613,6 +613,10 @@
- 	 * the comment in ptrace_resume().
- 	 */
- 	child->exit_code = data;
-+
-+	/* Reset ptrace_message to avoid stale PID leaks */
-+	child->ptrace_message = 0;
-+
- 	__ptrace_detach(current, child);
- 	write_unlock_irq(&tasklist_lock);
- 
-@@ -893,5 +897,8 @@
- 	if (need_siglock)
- 		spin_unlock_irq(&child->sighand->siglock);
- 
-+	/* Clear ptrace_message to avoid leaking stale event data (e.g., zygote PID) */
-+	child->ptrace_message = 0;
-+
- 	return 0;
- }

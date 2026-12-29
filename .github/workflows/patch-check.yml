@@ -45,7 +45,7 @@ jobs:
         run: |
           echo "正在安装补丁检测工具..."
           sudo apt-get update
-          sudo apt-get install -y patch git python3
+          sudo apt-get install -y patch git
           echo "检测环境准备完成。"
 
       - name: 显示内核源码信息
@@ -65,265 +65,196 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          python3 <<'PY'
-          import os
-          import sys
-          import subprocess
-          from pathlib import Path
-          from datetime import datetime, timezone
+          set -uo pipefail
 
-          PATCH_DIR = Path("checker/patches")
-          KERNEL_DIR = Path("kernel-source")
-          REPORT = Path(os.environ["RUNNER_TEMP"]) / "内核补丁检测报告.md"
+          PATCH_DIR="checker/patches"
+          KERNEL_DIR="kernel-source"
+          REPORT="${RUNNER_TEMP}/内核补丁检测报告.md"
+          TEMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TEMP_DIR"' EXIT
 
-          def run_patch(patch_file, dry_run=False):
-              command = ["patch"]
-              if dry_run:
-                  command.append("--dry-run")
-              command.extend(["--batch", "--forward", "--verbose", "-p1"])
-              with patch_file.open("rb") as patch_input:
-                  result = subprocess.run(
-                      command,
-                      cwd=KERNEL_DIR,
-                      stdin=patch_input,
-                      stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT,
-                  )
-              return result.returncode, result.stdout.decode(
-                  "utf-8", errors="replace"
-              )
+          mkdir -p "$(dirname "$REPORT")"
 
-          def visible_log(output):
-              """
-              精简 patch 输出：
-              - 始终保留 `patching file xxx`
-              - 仅当 Hunk 带 offset / fuzz / failed 时才保留该 Hunk 行
-              - 丢弃 checking file / Using Plan A / 纯成功 Hunk / Hmm 等噪音
-              """
-              kept = []
-              for line in output.splitlines():
-                  s = line.strip()
-                  if not s:
-                      continue
-                  lower = s.lower()
+          if [[ ! -d "$PATCH_DIR" ]]; then
+            echo "错误：补丁目录 patches 不存在。"
+            exit 1
+          fi
 
-                  # 始终保留 patching file
-                  if s.startswith("patching file "):
-                      kept.append(s)
-                      continue
-
-                  # 保留带 offset / fuzz / failed 的 Hunk 或错误信息
-                  if "hunk #" in lower:
-                      if (
-                          "offset" in lower
-                          or "fuzz" in lower
-                          or "failed" in lower
-                          or "malformed" in lower
-                      ):
-                          kept.append(s)
-                      continue
-
-                  # 其他有用的错误/警告
-                  if any(
-                      key in lower
-                      for key in (
-                          "failed",
-                          "error",
-                          "rejected",
-                          "ignoring",
-                          "already applied",
-                          "reversed",
-                          "malformed",
-                      )
-                  ):
-                      kept.append(s)
-                      continue
-
-                  # 丢弃噪音：checking file / Using Plan A / Hmm / The text leading...
-              return kept
-
-          if not PATCH_DIR.is_dir():
-              print("错误：补丁目录 patches 不存在。")
-              sys.exit(1)
-
-          patches = sorted(
-              [
-                  p for p in PATCH_DIR.rglob("*")
-                  if p.is_file() and p.suffix.lower() in (".patch", ".diff")
-              ],
-              key=lambda p: str(p.relative_to(PATCH_DIR)).lower()
+          # 查找并排序补丁文件，支持子目录及带空格的文件名。
+          mapfile -d '' PATCHES < <(
+            find "$PATCH_DIR" -type f \( -iname '*.patch' -o -iname '*.diff' \) -print0 \
+              | sort -z
           )
 
-          if not patches:
-              print("错误：patches 目录中没有找到 .patch 或 .diff 文件。")
-              sys.exit(1)
+          if (( ${#PATCHES[@]} == 0 )); then
+            echo "错误：patches 目录中没有找到 .patch 或 .diff 文件。"
+            exit 1
+          fi
 
-          kernel_commit = subprocess.check_output(
-              ["git", "-C", str(KERNEL_DIR), "rev-parse", "HEAD"],
-              text=True
-          ).strip()
+          KERNEL_COMMIT="$(git -C "$KERNEL_DIR" rev-parse HEAD)"
+          TOTAL=${#PATCHES[@]}
+          PASSED=0
+          FAILED=0
+          OFFSET_COUNT=0
+          FUZZ_COUNT=0
+          FAILED_HUNKS=0
 
-          report = [
-              "# 内核补丁检测报告",
-              "",
-              f"- 检测时间（UTC）：{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}",
-              "- 内核仓库：`Guxin12/android_kernel_xiaomi_marble`",
-              f"- 内核提交：`{kernel_commit}`",
-              "- 源码获取：默认分支最新提交，浅克隆（`fetch-depth: 1`）",
-              "- 日志规则：保留 `patching file`；仅当存在 offset/fuzz/失败时才显示对应 Hunk，过滤 checking/Plan A 等噪音",
-              "",
-              "## 补丁检测结果",
-              "",
-          ]
+          {
+            echo "# 内核补丁检测报告"
+            echo
+            echo "- 检测时间（UTC）：$(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "- 内核仓库：\`Guxin12/android_kernel_xiaomi_marble\`"
+            echo "- 内核提交：\`${KERNEL_COMMIT}\`"
+            echo "- 源码获取：默认分支最新提交，浅克隆（\`fetch-depth: 1\`）"
+            echo '- 检测方式：每个补丁独立执行 `patch -p1 --dry-run`，不实际修改内核源码'
+            echo '- 参数规则：仅使用 `-p1` 与 `--dry-run`，不附加其他 patch 参数'
+            echo '- 日志规则：保留文件检查信息及 offset、fuzz、失败和错误日志'
+            echo
+            echo '## 补丁检测结果'
+            echo
+          } > "$REPORT"
 
-          total = len(patches)
-          passed = 0
-          failed = 0
-          offset_count = 0
-          fuzz_count = 0
-          failed_hunks = 0
-          chain_broken = False
+          for index in "${!PATCHES[@]}"; do
+            patch_file="${PATCHES[$index]}"
+            relative_name="${patch_file#"$PATCH_DIR"/}"
+            number=$((index + 1))
+            log_file="${TEMP_DIR}/${number}.log"
+            patch_file_abs="$(realpath "$patch_file")"
 
-          for index, patch_file in enumerate(patches, 1):
-              name = str(patch_file.relative_to(PATCH_DIR))
-              print(f"[{index}/{total}] 正在检测：{name}")
+            echo "[${number}/${TOTAL}] 正在检测：${relative_name}"
 
-              report.extend([f"### {index}. `{name}`", ""])
+            # 只执行 patch -p1 --dry-run。
+            # dry-run 不会写入源码，因此每个补丁均在同一份原始源码上独立检测。
+            if (cd "$KERNEL_DIR" && patch -p1 --dry-run < "$patch_file_abs") > "$log_file" 2>&1; then
+              patch_status=0
+            else
+              patch_status=$?
+            fi
 
-              if chain_broken:
-                  failed += 1
-                  report.extend([
-                      "- **状态：未检测**",
-                      "- 原因：前序补丁未能成功应用，当前源码状态不可靠。",
-                      "",
-                  ])
-                  continue
+            patch_offset="$(grep -ic 'offset' "$log_file" || true)"
+            patch_fuzz="$(grep -ic 'fuzz' "$log_file" || true)"
+            patch_failed_hunks="$(grep -Eic 'Hunk #[0-9]+.*failed' "$log_file" || true)"
 
-              dry_status, dry_output = run_patch(patch_file, dry_run=True)
-              filtered = visible_log(dry_output)
+            patch_offset=${patch_offset:-0}
+            patch_fuzz=${patch_fuzz:-0}
+            patch_failed_hunks=${patch_failed_hunks:-0}
 
-              patch_offset = sum(
-                  1 for line in dry_output.splitlines()
-                  if "offset" in line.lower()
-              )
-              patch_fuzz = sum(
-                  1 for line in dry_output.splitlines()
-                  if "fuzz" in line.lower()
-              )
-              patch_failed_hunks = sum(
-                  1 for line in dry_output.splitlines()
-                  if "hunk #" in line.lower() and "failed" in line.lower()
-              )
+            OFFSET_COUNT=$((OFFSET_COUNT + patch_offset))
+            FUZZ_COUNT=$((FUZZ_COUNT + patch_fuzz))
+            FAILED_HUNKS=$((FAILED_HUNKS + patch_failed_hunks))
 
-              offset_count += patch_offset
-              fuzz_count += patch_fuzz
-              failed_hunks += patch_failed_hunks
+            abnormal=0
+            if (( patch_status != 0 || patch_offset > 0 || patch_fuzz > 0 || patch_failed_hunks > 0 )); then
+              abnormal=1
+              FAILED=$((FAILED + 1))
+              status_text='发现异常'
+            else
+              PASSED=$((PASSED + 1))
+              status_text='通过'
+            fi
 
-              abnormal = (
-                  dry_status != 0
-                  or patch_offset > 0
-                  or patch_fuzz > 0
-                  or patch_failed_hunks > 0
-              )
+            {
+              echo "### ${number}. \`${relative_name}\`"
+              echo
+              if (( abnormal == 1 )); then
+                echo '- **状态：发现异常**'
+              else
+                echo '- **状态：通过**'
+              fi
+              echo "- 检测命令：\`patch -p1 --dry-run < \"${relative_name}\"\`"
+              echo "- 检测命令退出码：\`${patch_status}\`"
+              echo "- Offset：\`${patch_offset}\`"
+              echo "- Fuzz：\`${patch_fuzz}\`"
+              echo "- 失败 Hunk：\`${patch_failed_hunks}\`"
+              echo
+              echo '**检测日志：**'
+              echo
+              echo '```text'
+            } >> "$REPORT"
 
-              if abnormal:
-                  failed += 1
-                  report.append("- **状态：发现异常**")
-              else:
-                  passed += 1
-                  report.append("- **状态：通过**")
+            # patch 默认会输出 checking file / patching file。
+            # 额外保留异常 Hunk 和错误信息，过滤无关噪音。
+            filtered_log="${TEMP_DIR}/${number}.filtered.log"
+            awk '
+              {
+                line = $0
+                lower = tolower(line)
 
-              report.extend([
-                  f"- 检测命令退出码：`{dry_status}`",
-                  f"- Offset：`{patch_offset}`",
-                  f"- Fuzz：`{patch_fuzz}`",
-                  f"- 失败 Hunk：`{patch_failed_hunks}`",
-                  "",
-                  "**检测日志：**",
-                  "",
-                  "```text",
-              ])
+                if (lower ~ /^checking file / || lower ~ /^patching file /) {
+                  print line
+                  next
+                }
 
-              if filtered:
-                  report.extend(filtered)
-              elif dry_status == 0:
-                  report.append("没有需要显示的 Hunk 或异常日志。")
-              else:
-                  report.append("补丁检测失败，但命令没有返回可显示的日志。")
+                if (lower ~ /hunk #[0-9]+/ &&
+                    (lower ~ /offset/ || lower ~ /fuzz/ || lower ~ /failed/ || lower ~ /malformed/)) {
+                  print line
+                  next
+                }
 
-              report.extend(["```", ""])
+                if (lower ~ /(failed|error|rejected|ignoring|ignored|already applied|reversed|malformed|out of|can.t find file|no file to patch)/) {
+                  print line
+                }
+              }
+            ' "$log_file" > "$filtered_log"
 
-              # dry-run 成功后才应用到临时源码。
-              # Offset/Fuzz 虽然会判定补丁异常，但仍实际应用，
-              # 使后续补丁尽可能基于前序补丁的真实应用结果检测。
-              if dry_status == 0:
-                  apply_status, apply_output = run_patch(patch_file)
-                  if apply_status != 0:
-                      if not abnormal:
-                          failed += 1
-                          passed -= 1
-                      chain_broken = True
-                      report.extend([
-                          "**实际应用失败：** dry-run 与实际应用结果不一致。",
-                          "",
-                          "```text",
-                          *visible_log(apply_output),
-                          "```",
-                          "",
-                      ])
-              else:
-                  chain_broken = True
-                  report.extend([
-                      "**补丁未能通过预检测，因此没有应用到临时源码。**",
-                      "",
-                  ])
+            if [[ -s "$filtered_log" ]]; then
+              cat "$filtered_log" >> "$REPORT"
+              cat "$filtered_log"
+            elif (( patch_status == 0 )); then
+              echo '补丁 dry-run 检查通过，没有发现 offset、fuzz 或 Hunk 失败。' >> "$REPORT"
+              echo '补丁 dry-run 检查通过。'
+            else
+              echo '补丁检测失败，但 patch 没有返回可显示的日志。' >> "$REPORT"
+              echo '补丁检测失败，但没有可显示的日志。'
+            fi
 
-              report.append("---")
-              report.append("")
+            {
+              echo '```'
+              echo
+              echo '---'
+              echo
+            } >> "$REPORT"
+          done
 
-          report.extend([
-              "## 检测汇总",
-              "",
-              "| 项目 | 数量 |",
-              "|---|---:|",
-              f"| 补丁总数 | {total} |",
-              f"| 通过 | {passed} |",
-              f"| 失败或异常 | {failed} |",
-              f"| Offset 日志 | {offset_count} |",
-              f"| Fuzz 日志 | {fuzz_count} |",
-              f"| 失败 Hunk | {failed_hunks} |",
-              f"| 补丁链状态 | {'中断' if chain_broken else '完整'} |",
-              "",
-              (
-                  "**最终结果：全部补丁通过，没有发现偏移、模糊匹配或 Hunk 失败。**"
-                  if failed == 0
-                  else "**最终结果：发现异常补丁，请根据上方日志修复。**"
-              ),
-              "",
-          ])
+          {
+            echo '## 检测汇总'
+            echo
+            echo '| 项目 | 数量 |'
+            echo '|---|---:|'
+            echo "| 补丁总数 | ${TOTAL} |"
+            echo "| 通过 | ${PASSED} |"
+            echo "| 失败或异常 | ${FAILED} |"
+            echo "| Offset 日志 | ${OFFSET_COUNT} |"
+            echo "| Fuzz 日志 | ${FUZZ_COUNT} |"
+            echo "| 失败 Hunk | ${FAILED_HUNKS} |"
+            echo
+          } >> "$REPORT"
 
-          REPORT.parent.mkdir(parents=True, exist_ok=True)
-          REPORT.write_text("\n".join(report), encoding="utf-8")
+          if (( FAILED == 0 )); then
+            echo '**最终结果：全部补丁通过，没有发现偏移、模糊匹配或 Hunk 失败。**' >> "$REPORT"
+          else
+            echo '**最终结果：发现异常补丁，请根据上方日志修复。**' >> "$REPORT"
+          fi
 
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("\n".join(report))
+          echo >> "$REPORT"
 
-          print("")
-          print("========== 补丁检测汇总 ==========")
-          print(f"补丁总数：{total}")
-          print(f"通过：{passed}")
-          print(f"失败或异常：{failed}")
-          print(f"Offset：{offset_count}")
-          print(f"Fuzz：{fuzz_count}")
-          print(f"失败 Hunk：{failed_hunks}")
-          print(f"报告：{REPORT}")
+          echo "========== 补丁检测汇总 =========="
+          echo "补丁总数：${TOTAL}"
+          echo "通过：${PASSED}"
+          echo "失败或异常：${FAILED}"
+          echo "Offset：${OFFSET_COUNT}"
+          echo "Fuzz：${FUZZ_COUNT}"
+          echo "失败 Hunk：${FAILED_HUNKS}"
+          echo "报告：${REPORT}"
 
-          if failed:
-              print("检测完成：存在异常补丁（不阻塞流水线，详见报告）。")
-              sys.exit(1)
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
 
-          print("所有补丁均通过检测。")
-          PY
+          if (( FAILED > 0 )); then
+            echo '检测完成：存在异常补丁（不阻塞流水线，详见报告）。'
+            exit 1
+          fi
+
+          echo '所有补丁均通过检测。'
 
       - name: 汇总检测结论
         if: always()

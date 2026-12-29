@@ -95,16 +95,51 @@ jobs:
 
           def visible_log(output):
               """
-              只过滤普通的“patching file xxx”行。
-              所有 Hunk 结果均保留，包括完全正确的：
-              Hunk #1 succeeded at 100.
+              精简 patch 输出：
+              - 始终保留 `patching file xxx`
+              - 仅当 Hunk 带 offset / fuzz / failed 时才保留该 Hunk 行
+              - 丢弃 checking file / Using Plan A / 纯成功 Hunk / Hmm 等噪音
               """
               kept = []
               for line in output.splitlines():
-                  if line.startswith("patching file "):
+                  s = line.strip()
+                  if not s:
                       continue
-                  if line.strip():
-                      kept.append(line)
+                  lower = s.lower()
+
+                  # 始终保留 patching file
+                  if s.startswith("patching file "):
+                      kept.append(s)
+                      continue
+
+                  # 保留带 offset / fuzz / failed 的 Hunk 或错误信息
+                  if "hunk #" in lower:
+                      if (
+                          "offset" in lower
+                          or "fuzz" in lower
+                          or "failed" in lower
+                          or "malformed" in lower
+                      ):
+                          kept.append(s)
+                      continue
+
+                  # 其他有用的错误/警告
+                  if any(
+                      key in lower
+                      for key in (
+                          "failed",
+                          "error",
+                          "rejected",
+                          "ignoring",
+                          "already applied",
+                          "reversed",
+                          "malformed",
+                      )
+                  ):
+                      kept.append(s)
+                      continue
+
+                  # 丢弃噪音：checking file / Using Plan A / Hmm / The text leading...
               return kept
 
           if not PATCH_DIR.is_dir():
@@ -135,7 +170,7 @@ jobs:
               "- 内核仓库：`Guxin12/android_kernel_xiaomi_marble`",
               f"- 内核提交：`{kernel_commit}`",
               "- 源码获取：默认分支最新提交，浅克隆（`fetch-depth: 1`）",
-              "- 日志规则：仅过滤 `patching file xxx`，保留全部 Hunk 结果及错误信息",
+              "- 日志规则：保留 `patching file`；仅当存在 offset/fuzz/失败时才显示对应 Hunk，过滤 checking/Plan A 等噪音",
               "",
               "## 补丁检测结果",
               "",
